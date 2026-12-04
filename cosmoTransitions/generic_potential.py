@@ -530,6 +530,21 @@ class generic_potential():
         """
         return False
 
+    def symmetryMapPhase(self, X):
+        """
+        Map a point `X` into a fundamental domain of the symmetries of the
+        potential, or return None (the default) for no mapping.
+
+        If a subclass returns a point here, :func:`getPhases` reflects the
+        starting point of each new phase with it before checking
+        :func:`forbidPhaseCrit`. For a potential with independent Z2
+        symmetries in each field, ``return np.abs(X)`` together with a
+        `forbidPhaseCrit` that rejects clearly negative fields avoids both
+        double counting and losing phases whose first minimum lands in a
+        mirror image.
+        """
+        return None
+
     def getPhases(self,tracingArgs={}):
         """
         Find different phases as functions of temperature
@@ -552,6 +567,8 @@ class generic_potential():
         for x0 in self.approxZeroTMin():
             points.append([x0,0.0])
         tracingArgs_ = dict(forbidCrit=self.forbidPhaseCrit)
+        if self.symmetryMapPhase(np.zeros(self.Ndim)) is not None:
+            tracingArgs_['symmetryMap'] = self.symmetryMapPhase
         tracingArgs_.update(tracingArgs)
         phases = transitionFinder.traceMultiMin(
             self.Vtot, self.dgradV_dT, self.d2V, points,

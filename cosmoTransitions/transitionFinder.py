@@ -285,7 +285,8 @@ class Phase:
 def traceMultiMin(f, d2f_dxdt, d2f_dx2,
                   points, tLow, tHigh, deltaX_target,
                   dtstart=1e-3, tjump=1e-3, forbidCrit=None,
-                  single_trace_args={}, local_min_args={}):
+                  single_trace_args={}, local_min_args={},
+                  symmetryMap=None):
     """
     Trace multiple minima `xmin(t)` of the function `f(x,t)`.
 
@@ -327,6 +328,13 @@ def traceMultiMin(f, d2f_dxdt, d2f_dx2,
         Arguments to pass to :func:`traceMinimum`.
     local_min_args : dict, optoinal
         Arguments to pass to :func:`findApproxLocalMinima`.
+    symmetryMap : callable or None, optional
+        Maps a point `x` to its image in a fundamental domain of the
+        symmetries of `f` (e.g. ``np.abs`` for independent Z2 symmetries
+        of each field). It is applied to the starting point of every new
+        phase *before* `forbidCrit` is checked. Without it, a phase whose
+        starting minimum happens to land in a forbidden mirror image is
+        dropped entirely. `f` must be invariant under the map.
 
     Returns
     -------
@@ -353,6 +361,8 @@ def traceMultiMin(f, d2f_dxdt, d2f_dx2,
     while len(nextPoint) != 0:
         t1,dt1,x1,linkedFrom = nextPoint.pop()
         x1 = fmin(x1, t1)  # make sure we start as accurately as possible.
+        if symmetryMap is not None:
+            x1 = np.asarray(symmetryMap(x1), dtype=float)
         # Check to see if this point is outside the bounds
         if t1 < tLow or (t1 == tLow and dt1 < 0):
             continue
