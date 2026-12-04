@@ -47,7 +47,7 @@ class PotentialError(Exception):
 
 
 class SingleFieldInstanton:
-    """
+    r"""
     This class will calculate properties of an instanton with a single scalar
     Field without gravity using the overshoot/undershoot method.
 
@@ -416,12 +416,22 @@ class SingleFieldInstanton:
 
         # Find the smallest r0 such that delta_phi_r0 > delta_phi_cutoff
         r = rmin
+        found = False
         while np.isfinite(r):
             rlast = r
             r *= 10
             phi, dphi = self.exactSolution(r, phi0, dV, d2V)
-            if abs(phi - self.phi_absMin) > abs(delta_phi_cutoff):
+            if not np.isfinite(phi):
+                # The exact solution overflowed before reaching the cutoff.
                 break
+            if abs(phi - self.phi_absMin) > abs(delta_phi_cutoff):
+                found = True
+                break
+        if not found:
+            # No such radius could be bracketed. Return the initial conditions
+            # at rmin, as documented. (Previously brentq was called on a
+            # non-finite bracket; SciPy >= 1.18 raises an error for that.)
+            return self._initialConditions_rval(rmin, phi_r0, dphi_r0)
 
         # Now find where phi - self.phi_absMin = delta_phi_cutoff exactly
 
