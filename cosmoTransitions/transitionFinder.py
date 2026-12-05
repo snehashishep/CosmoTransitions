@@ -496,6 +496,52 @@ def _removeRedundantPhase(phases, removed_phase, redundant_with_phase):
     del phases[removed_phase.key]
 
 
+def _tracedPathsAgree(phase1, phase2, tmin, tmax, diftol):
+    """True if the two traced phases are within `diftol` of each other at
+    every traced temperature in [tmin, tmax]."""
+    T = np.append(phase1.T, phase2.T)
+    T = T[(T >= tmin) & (T <= tmax)]
+    if len(T) == 0:
+        return False
+    x1 = np.atleast_2d(phase1.valAt(T))
+    x2 = np.atleast_2d(phase2.valAt(T))
+    return bool(np.max(np.sum((x1-x2)**2, axis=-1)**.5) < diftol)
+
+
+def _sharedSegment(phase1, phase2, tmin, tmax, diftol, from_low):
+    """
+    For two phases that overlap on [tmin, tmax], find a segment starting at
+    the low (`from_low`) or high end on which their traced paths agree
+    within `diftol`.
+
+    Returns None if they agree at no more than one traced temperature (the
+    phases are distinct). Otherwise returns ``(p_trim, p_keep, keep)``:
+    `p_keep` is the phase extending further past the shared end, and `keep`
+    is the boolean mask of `p_trim`'s points outside the shared segment
+    (the split temperature itself is kept, so the phases still touch).
+    """
+    T = np.unique(np.append(phase1.T, phase2.T))
+    T = T[(T >= tmin) & (T <= tmax)]
+    if not from_low:
+        T = T[::-1]
+    x1 = np.atleast_2d(phase1.valAt(T))
+    x2 = np.atleast_2d(phase2.valAt(T))
+    agree = np.sum((x1-x2)**2, axis=-1)**.5 < diftol
+    n = len(agree) if np.all(agree) else int(np.argmin(agree))
+    if n <= 1:
+        return None
+    T_split = T[n-1]
+    if from_low:
+        p_keep = phase1 if phase1.T[0] <= phase2.T[0] else phase2
+        p_trim = phase2 if p_keep is phase1 else phase1
+        keep = p_trim.T >= T_split
+    else:
+        p_keep = phase1 if phase1.T[-1] >= phase2.T[-1] else phase2
+        p_trim = phase2 if p_keep is phase1 else phase1
+        keep = p_trim.T <= T_split
+    return p_trim, p_keep, keep
+
+
 def removeRedundantPhases(f, phases, xeps=1e-5, diftol=1e-2):
     """
     Remove redundant phases from a dictionary output by :func:`traceMultiMin`.
@@ -526,10 +572,11 @@ def removeRedundantPhases(f, phases, xeps=1e-5, diftol=1e-2):
     If two phases are merged to get rid of redundancy, the resulting phase has
     a key that is a string combination of the two prior keys.
 
-    .. todo:: Make sure to test removeRedundantPhases().
-    .. todo::
-        Possibly add extra logic to account for phases which coinincide
-        at one end but not the other.
+    Phases that coincide at one end but not the other are resolved from
+    their traced paths: if the paths agree over the whole overlap the
+    phases are merged; if they share a segment from one end and then
+    diverge, the duplicated segment is cut from one of them; if they only
+    touch, both are kept.
 
     Warning
     -------
@@ -573,6 +620,13 @@ def removeRedundantPhases(f, phases, xeps=1e-5, diftol=1e-2):
                     x2 = fmin(phase2.valAt(tmin), tmin)
                 dif = np.sum((x1-x2)**2)**.5
                 same_at_tmin = (dif < diftol)
+                if same_at_tmin != same_at_tmax and _tracedPathsAgree(
+                        phase1, phase2, tmin, tmax, diftol):
+                    # Re-minimizing at the end of a phase, where the
+                    # minimum is about to disappear and the potential is
+                    # flat, can wander off. If the traced paths themselves
+                    # agree over the whole overlap, the phases are the same.
+                    same_at_tmin = same_at_tmax = True
                 if same_at_tmin and same_at_tmax:
                     # Phases are redundant
                     has_redundant_phase = True
@@ -600,13 +654,27 @@ def removeRedundantPhases(f, phases, xeps=1e-5, diftol=1e-2):
                         _removeRedundantPhase(phases, p_high, newphase)
                     break
                 elif same_at_tmin or same_at_tmax:
-                    raise NotImplementedError(
-                        "Two phases have been found to coincide at one end "
-                        "but not the other. Ideally, this function would "
-                        "find where the two diverge, make a cut, and join them "
-                        "such there are no more phase redundancies.\n"
-                        "Instead, just raise an exception."
-                    )
+                    # The end-point test (which re-minimizes) says the phases
+                    # meet at one end only. Decide from the traced paths:
+                    # either they share a segment starting at that end and
+                    # then diverge (cut the duplicated segment from one of
+                    # them), or they are distinct phases that merely meet
+                    # (keep both).
+                    cut = _sharedSegment(phase1, phase2, tmin, tmax, diftol,
+                                         same_at_tmin)
+                    if cut is None:
+                        continue
+                    p_trim, p_keep, keep = cut
+                    has_redundant_phase = True
+                    if np.sum(keep) < 2:
+                        _removeRedundantPhase(phases, p_trim, p_keep)
+                    else:
+                        newphase = Phase(str(p_trim.key) + "_cut",
+                                         p_trim.X[keep], p_trim.T[keep],
+                                         p_trim.dXdT[keep])
+                        phases[newphase.key] = newphase
+                        _removeRedundantPhase(phases, p_trim, newphase)
+                    break
             if has_redundant_phase:
                 break
 
